@@ -1,0 +1,755 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import { installAppearance } from '../desktop/appearance.mjs';
+
+function createMockEnv() {
+  const attrsOf = el => el._attrs;
+  const listenersOf = el => el._listeners;
+  const observers = [];
+
+  class MockMutationObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.targets = [];
+      observers.push(this);
+    }
+    observe(target, opts) { this.targets.push({ target, opts }); }
+    disconnect() { this.targets = []; }
+    trigger(target) {
+      if (this.targets.some(t => t.target === target)) this.cb([{ target }]);
+    }
+  }
+
+  class MockStyle {
+    constructor() { this._props = new Map(); }
+    setProperty(k, v) { this._props.set(k, String(v)); }
+    getPropertyValue(k) { return this._props.get(k) ?? ''; }
+    removeProperty(k) { this._props.delete(k); }
+  }
+
+  class MockElement {
+    constructor(tag) {
+      this.tagName = tag.toUpperCase();
+      this._attrs = new Map();
+      this._listeners = new Map();
+      this.children = [];
+      this.parentNode = null;
+      this.style = new MockStyle();
+      this.dataset = {};
+      this.className = '';
+      this.hidden = false;
+      this.textContent = '';
+      this.animations = [];
+    }
+    get isConnected() {
+      let cur = this;
+      while (cur) {
+        if (cur === doc.documentElement || cur === doc.head || cur === doc.body) return true;
+        cur = cur.parentNode;
+      }
+      return false;
+    }
+    setAttribute(k, v) { this._attrs.set(k, String(v)); }
+    getAttribute(k) { return this._attrs.has(k) ? this._attrs.get(k) : null; }
+    hasAttribute(k) { return this._attrs.has(k); }
+    removeAttribute(k) { this._attrs.delete(k); }
+    toggleAttribute(k, force) {
+      const on = force === undefined ? !this._attrs.has(k) : Boolean(force);
+      if (on) this._attrs.set(k, ''); else this._attrs.delete(k);
+    }
+    append(...nodes) {
+      for (const node of nodes) {
+        node.remove();
+        node.parentNode = this;
+        this.children.push(node);
+      }
+    }
+    prepend(...nodes) {
+      for (const node of [...nodes].reverse()) {
+        node.remove();
+        node.parentNode = this;
+        this.children.unshift(node);
+      }
+    }
+    after(...nodes) {
+      if (!this.parentNode) return;
+      const idx = this.parentNode.children.indexOf(this);
+      for (let i = 0; i < nodes.length; i++) {
+        nodes[i].remove();
+        nodes[i].parentNode = this.parentNode;
+        this.parentNode.children.splice(idx + 1 + i, 0, nodes[i]);
+      }
+    }
+    remove() {
+      if (!this.parentNode) return;
+      const idx = this.parentNode.children.indexOf(this);
+      if (idx !== -1) this.parentNode.children.splice(idx, 1);
+      this.parentNode = null;
+    }
+    matches(sel) {
+      if (sel === '[role="status"][aria-label]') return this.getAttribute('role') === 'status' && this.hasAttribute('aria-label');
+      if (sel.startsWith('button:is(')) {
+        return this.tagName === 'BUTTON' && [...sel.matchAll(/\[([^=]+)="([^"]+)"\]/g)]
+          .some(([,name,value]) => this.getAttribute(name) === value);
+      }
+      if (sel === '[data-model-picker-power-slider]') return this.hasAttribute('data-model-picker-power-slider');
+      if (sel === '[data-fast-mode]') return this.hasAttribute('data-fast-mode');
+      if (sel === '[role="slider"], [class^="ThumbInput-"]') {
+        return this.getAttribute('role') === 'slider' || this.className.startsWith('ThumbInput-');
+      }
+      if (sel === '[class^="Track-"]') return this.className.startsWith('Track-');
+      if (sel === '[class^="Track-"] > [class^="Range-"]') {
+        return this.className.startsWith('Range-') && Boolean(this.parentNode?.className.startsWith('Track-'));
+      }
+      if (sel === '[class^="TickRail-"]') return this.className.startsWith('TickRail-');
+      if (sel === '[class^="Tick-"]') return this.className.startsWith('Tick-');
+      if (sel === '[class^="VisualThumbRail-"] > [class^="ThumbScale-"]') {
+        return this.className.startsWith('ThumbScale-') && Boolean(this.parentNode?.className.startsWith('VisualThumbRail-'));
+      }
+      if (sel === '[data-model-picker-power-slider] [class^="ThumbScale-"]') {
+        return this.className.startsWith('ThumbScale-')
+          && Boolean(this.closest('[data-model-picker-power-slider]'));
+      }
+      if (sel.startsWith('#')) return this.getAttribute('id') === sel.slice(1);
+      if (sel.startsWith('.')) return this.className.split(/\s+/).includes(sel.slice(1));
+      if (sel === 'input[type=checkbox]') return this.tagName === 'INPUT' && this.getAttribute('type') === 'checkbox';
+      if (sel === 'input[type=range]') return this.tagName === 'INPUT' && this.getAttribute('type') === 'range';
+      if (sel === 'fieldset' || sel === 'output' || sel === 'input' || sel === 'style') return this.tagName === sel.toUpperCase();
+      if (sel === '[data-palette]') return this.hasAttribute('data-palette');
+      if (sel === '[data-power-tier]') return this.hasAttribute('data-power-tier');
+      if (/^\[[\w-]+\]$/.test(sel)) return this.hasAttribute(sel.slice(1, -1));
+      return false;
+    }
+    closest(sel) {
+      let cur = this;
+      while (cur) {
+        if (cur.matches(sel)) return cur;
+        cur = cur.parentNode;
+      }
+      return null;
+    }
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = node => {
+        for (const child of node.children) {
+          if (child.matches(sel)) out.push(child);
+          walk(child);
+        }
+      };
+      walk(this);
+      return out;
+    }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
+    attachShadow() { return new MockElement('div'); }
+    animate(keyframes, opts) {
+      const anim = {
+        keyframes,
+        opts,
+        playbackRate: 1,
+        playState: 'running',
+        rates: [],
+        updatePlaybackRate(r) { this.playbackRate = r; this.rates.push(r); },
+        pause() { this.playState = 'paused'; },
+        play() { this.playState = 'running'; },
+        cancel() { this.playState = 'idle'; }
+      };
+      this.animations.push(anim);
+      return anim;
+    }
+    checkVisibility() { return true; }
+  }
+
+  class MockCanvas extends MockElement {
+    constructor() { super('canvas'); }
+    getContext(type) { return { kind: 'real', type }; }
+  }
+
+  const doc = {
+    documentElement: new MockElement('html'),
+    head: new MockElement('head'),
+    body: new MockElement('body'),
+    createElement(tag) { return tag === 'canvas' ? new MockCanvas() : new MockElement(tag); },
+    querySelectorAll(sel) { return this.body.querySelectorAll(sel); },
+    querySelector(sel) { return this.body.querySelector(sel); }
+  };
+  doc.documentElement.classList = { contains: () => false };
+
+  const view = new MockElement('div');
+  view.host = { isConnected: false };
+  const settings = new MockElement('div');
+  settings.setAttribute('id', 'settings');
+  settings.hidden = true;
+  view.append(settings);
+  for (const kind of ['composer', 'sidebar']) {
+    const group = new MockElement('div');
+    group.setAttribute('id', kind + '-options');
+    const cb = new MockElement('input'); cb.setAttribute('type', 'checkbox');
+    const fs = new MockElement('fieldset');
+    const rng = new MockElement('input'); rng.setAttribute('type', 'range');
+    const out = new MockElement('output');
+    const tryBtn = new MockElement('button'); tryBtn.className = 'try';
+    const custom = new MockElement('div'); custom.className = 'custom-colors';
+    const pals = new MockElement('div'); pals.className = 'palettes';
+    const sample = new MockElement('div'); sample.setAttribute('id', kind + '-sample');
+    group.append(cb, fs, rng, out, tryBtn, custom, pals);
+    view.append(group, sample);
+  }
+  const powerSliderGroup = new MockElement('div');
+  powerSliderGroup.setAttribute('id', 'power-slider-options');
+  const powerSliderSwitch = new MockElement('input');
+  powerSliderSwitch.setAttribute('type', 'checkbox');
+  powerSliderGroup.append(powerSliderSwitch);
+  const styleSelect = new MockElement('select'); styleSelect.setAttribute('id', 'sidebar-style');
+  const statusEl = new MockElement('div'); statusEl.setAttribute('id', 'settings-status');
+  view.append(powerSliderGroup, styleSelect, statusEl);
+
+  return { doc, view, settings, powerSliderGroup, powerSliderSwitch, MockElement, MockMutationObserver, MockCanvas, observers, attrsOf, listenersOf };
+}
+
+test('composer effects keep their selection and preview independently of the idle switch', () => {
+  const { doc, view, settings } = createMockEnv();
+  let saved = '{"composer":false,"sidebar":false,"powerSlider":false}';
+  const globals = {
+    document: doc,
+    window: { addEventListener() {}, removeEventListener() {} },
+    localStorage: { getItem: () => saved, setItem: (_key, value) => { saved = value; } },
+    CSSStyleSheet: class { replaceSync() {} },
+    getComputedStyle: () => ({ color: '#367ff5', colorScheme: 'dark', position: 'relative' })
+  };
+  const previous = Object.fromEntries(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { value, configurable: true });
+  }
+  let app;
+  try {
+    const choices = new Map(['pixels', 'example'].map(kind => {
+      const button = doc.createElement('button');
+      button.setAttribute('data-composer-effect', kind);
+      button.dataset.composerEffect = kind;
+      return [kind, button];
+    }));
+    const toggle = doc.createElement('input');
+    toggle.setAttribute('id', 'composer-effect-enabled');
+    const sample = doc.createElement('div');
+    sample.setAttribute('id', 'composer-effect-sample');
+    const sampleSend = doc.createElement('span');
+    sampleSend.setAttribute('id', 'composer-effect-sample-send');
+    sample.append(sampleSend);
+    view.append(...choices.values(), toggle, sample);
+    view.host.isConnected = true;
+    settings.hidden = false;
+    const setEffect = effect => choices.get(effect).onclick();
+    const selected = () => [...choices].filter(([,button]) => button.getAttribute('aria-pressed') === 'true').map(([kind]) => kind);
+    const setEnabled = enabled => {
+      toggle.checked = enabled;
+      toggle.onchange({ target: toggle });
+    };
+    const composer = doc.createElement('div');
+    composer.setAttribute('data-codex-composer-root', '');
+    composer.dataset.composerPlacement = 'thread';
+    const input = doc.createElement('div');
+    input.setAttribute('data-codex-composer', '');
+    const send = doc.createElement('button');
+    send.setAttribute('aria-label', 'Send');
+    composer.append(input, send);
+    const row = doc.createElement('div');
+    row.setAttribute('data-app-action-sidebar-thread-row', '');
+    const spinner = doc.createElement('span');
+    spinner.setAttribute('role', 'status');
+    spinner.setAttribute('aria-label', 'Working');
+    doc.body.append(composer, row);
+
+    const targets = new Map();
+    const mount = layer => ({ update(button) { targets.set(layer, button); }, dispose() { targets.delete(layer); } });
+    const mountBeam = () => ({ update() {}, dispose() {} });
+    const install = () => installAppearance(view, '', {}, mountBeam, null, null, '', null, { pixels: mount, example: mount });
+    app = install();
+    app.attach();
+    const findEffect = target => target.querySelector('[data-cpt-composer-effect]');
+    const layer = () => findEffect(composer);
+    app.sync();
+    assert.deepEqual(selected(), ['pixels']);
+    assert.equal(toggle.checked, false);
+    assert.equal(layer(), null);
+    assert.equal(findEffect(sample).getAttribute('data-cpt-composer-effect'), 'pixels');
+    assert.equal(findEffect(sample).style.zIndex, '-1');
+    assert.ok(sample.hasAttribute('data-cpt-composer-effect-host'));
+    assert.ok(view.querySelector('style').textContent.includes('[data-cpt-composer-effect-host]{isolation:isolate}'));
+    assert.equal(targets.get(findEffect(sample)), sampleSend);
+    assert.equal(JSON.parse(saved).composerEffect, undefined);
+    const workSample = view.querySelector('#composer-sample');
+    assert.ok(workSample.children.some(child => child.dataset.cptBeam === 'composer'), 'both samples run with their workspace effects off');
+
+    settings.hidden = true;
+    app.sync();
+    assert.equal(findEffect(sample), null);
+    assert.equal(sample.hasAttribute('data-cpt-composer-effect-host'), false);
+    settings.hidden = false;
+    app.sync();
+    assert.ok(findEffect(sample));
+
+    setEnabled(true);
+    const idleLayer = layer();
+    assert.ok(idleLayer);
+    assert.equal(idleLayer.style.zIndex, '-1');
+    assert.ok(composer.hasAttribute('data-cpt-composer-effect-host'));
+    assert.ok(doc.head.querySelector('style').textContent.includes('[data-cpt-composer-effect-host]{isolation:isolate}'));
+    assert.equal(targets.get(idleLayer), send);
+    assert.equal(JSON.parse(saved).composerEffect, 'pixels');
+    assert.equal(JSON.parse(saved).composerEffectEnabled, true);
+    assert.equal(JSON.parse(saved).composer, false);
+
+    input.textContent = 'Draft';
+    send.setAttribute('aria-busy', 'true');
+    const attachment = doc.createElement('span');
+    attachment.setAttribute('data-composer-attachment-pill', '');
+    composer.append(attachment);
+    row.append(spinner);
+    app.sync();
+    assert.equal(layer(), idleLayer);
+
+    row.setAttribute('data-app-action-sidebar-thread-active', 'true');
+    app.sync();
+    assert.equal(layer(), null);
+    composer.dataset.composerPlacement = 'home';
+    app.sync();
+    assert.ok(layer());
+    composer.dataset.composerPlacement = 'thread';
+    spinner.remove();
+    send.setAttribute('aria-label', 'Stop');
+    app.sync();
+    assert.equal(layer(), null);
+    send.setAttribute('aria-label', 'Send');
+    app.sync();
+    assert.ok(layer());
+
+    setEnabled(false);
+    setEffect('example');
+    assert.deepEqual(selected(), ['example']);
+    assert.equal(layer(), null);
+    assert.equal(findEffect(sample).getAttribute('data-cpt-composer-effect'), 'example');
+
+    app.dispose();
+    app = install();
+    app.attach();
+    app.sync();
+    assert.deepEqual(selected(), ['example']);
+    assert.equal(toggle.checked, false);
+    assert.equal(layer(), null);
+    setEnabled(true);
+    assert.equal(layer().getAttribute('data-cpt-composer-effect'), 'example');
+
+    for (const [legacy, enabled] of [[{ composerEffect: 'off' }, false], [{ composerEffect: 'pixels' }, true], [{ composerParticles: true }, true]]) {
+      app.dispose();
+      saved = JSON.stringify({ composer: false, sidebar: false, powerSlider: false, ...legacy });
+      app = install();
+      app.attach();
+      app.sync();
+      assert.deepEqual(selected(), ['pixels']);
+      assert.equal(toggle.checked, enabled);
+      assert.equal(Boolean(layer()), enabled);
+    }
+  } finally {
+    app?.dispose();
+    for (const key of Object.keys(globals)) {
+      if (previous[key]) Object.defineProperty(globalThis, key, previous[key]);
+      else delete globalThis[key];
+    }
+  }
+});
+
+test('power-slider CSS includes circular particles, @property stops, and no :has()', async () => {
+  const css = await readFile(new URL('../desktop/power-slider.css', import.meta.url), 'utf8');
+  assert.match(css, /@property --cpt-power-c0/);
+  assert.match(css, /@property --cpt-power-c3/);
+  assert.equal(css.includes(':has('), false);
+  const circleCount = (css.match(/%3Ccircle\b/g) || []).length;
+  assert.ok(circleCount >= 10, 'expected circular particles in both particle SVG strips');
+});
+
+test('overview settings contain the composer effect selector and effect previews', async () => {
+  const html = await readFile(new URL('../desktop/overview.html', import.meta.url), 'utf8');
+  const composer = html.match(/<article[^>]*id="composer-settings"[\s\S]*?<\/article>/)?.[0];
+  assert.ok(composer, 'a single card contains both composer states');
+  assert.match(composer, /<h2[^>]*>输入框动效<\/h2>/);
+  assert.match(composer, /<section id="composer-options"[\s\S]*?<h3[^>]*>工作时<\/h3>[\s\S]*?role="switch"[\s\S]*?id="composer-sample" class="composer-effect-sample"[\s\S]*?<\/section>/);
+  assert.match(composer, /<section id="composer-effect-options"[\s\S]*?<h3[^>]*>空闲时<\/h3>[\s\S]*?id="composer-effect-enabled"[^>]*role="switch"[\s\S]*?id="composer-effect-sample" class="composer-effect-sample"[\s\S]*?<\/section>/);
+  assert.match(composer, /class="palettes" role="group" aria-labelledby="composer-idle-effect-label">\s*<button[^>]*data-composer-effect="pixels"[^>]*>像素浪潮<\/button>/);
+  assert.match(html, /id="sidebar-options"[\s\S]*?<h2[^>]*>侧栏会话动效<\/h2>/);
+  assert.match(html, /id="power-slider-options"[\s\S]*?<h2[^>]*>滑动块粒子动效<\/h2>[\s\S]*?role="switch"[^>]*aria-label="滑动块粒子动效"/);
+  assert.match(html, /id="power-slider-sample"[^>]*data-model-picker-power-slider[\s\S]*?class="Track-sample"[\s\S]*?class="Range-sample"[\s\S]*?class="ThumbScale-sample"[\s\S]*?class="ThumbInput-sample"[\s\S]*?id="power-slider-fast"/);
+  assert.match(html, /id="sidebar-sample" class="sample sample-thread"><span class="sample-thread-title"[^>]*>优化侧栏会话流光与设置面板，这里是示例<\/span><span class="sample-thread-time"[^>]*>刚刚<\/span><span class="sample-thread-spinner"/);
+  assert.match(html, /\.sample-thread\s*\{[^}]*border:0/);
+});
+
+test('power slider updates tier colors, particle speed, GPU transforms, and blocks hidden WebGL', () => {
+  const { doc, view, MockMutationObserver, MockCanvas, observers } = createMockEnv();
+  const prevDescriptors = Object.fromEntries(
+    ['document', 'window', 'localStorage', 'CSSStyleSheet', 'MutationObserver', 'HTMLCanvasElement', 'getComputedStyle', 'matchMedia']
+      .map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)])
+  );
+
+  for (const [k, v] of Object.entries({
+    document: doc,
+    window: { addEventListener() {}, removeEventListener() {} },
+    localStorage: { getItem: () => null, setItem() {} },
+    CSSStyleSheet: class { replaceSync() {} },
+    MutationObserver: MockMutationObserver,
+    HTMLCanvasElement: MockCanvas,
+    getComputedStyle: () => ({ color: '#367ff5', colorScheme: 'dark', borderRadius: '0px', overflow: 'visible', position: 'relative' }),
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+  })) {
+    Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true });
+  }
+
+  try {
+    const app1 = installAppearance(view, '', {}, () => {}, () => {}, null, '/* slider */');
+    const app2 = installAppearance(view, '', {}, () => {}, () => {}, null, '/* slider */');
+    app1.attach();
+
+    // Build mock Codex power slider DOM
+    const container = doc.createElement('div');
+    container.setAttribute('data-model-picker-power-slider', '');
+    const root = doc.createElement('span');
+    root.setAttribute('data-fast-mode', 'false');
+    root.setAttribute('data-highlighted', 'false');
+    const track = doc.createElement('span');
+    track.className = 'Track-eoFI82';
+    const range = doc.createElement('span');
+    range.className = 'Range-CJS9gM';
+    const nativeCanvas = doc.createElement('canvas');
+    range.append(nativeCanvas);
+    track.append(range);
+    const thumbRail = doc.createElement('div');
+    thumbRail.className = 'ThumbRail-wSdbev';
+    const thumb = doc.createElement('span');
+    thumb.className = 'ThumbScale-Hvw8Fr';
+    thumb.style.left = 'calc(0% + 13px)';
+    const radixWrapper = doc.createElement('span');
+    radixWrapper.append(thumb);
+    thumbRail.append(radixWrapper);
+    const sliderInput = doc.createElement('span');
+    sliderInput.className = 'ThumbInput-uGPr52';
+    sliderInput.setAttribute('role', 'slider');
+    sliderInput.setAttribute('aria-valuemin', '0');
+    sliderInput.setAttribute('aria-valuemax', '3');
+    sliderInput.setAttribute('aria-valuenow', '0');
+    root.append(track, thumbRail, sliderInput);
+    container.append(root);
+    doc.body.append(container);
+
+    // WebGL is blocked inside the power slider, but allowed elsewhere.
+    const otherCanvas = doc.createElement('canvas');
+    doc.body.append(otherCanvas);
+    assert.equal(nativeCanvas.getContext('webgl'), null);
+    assert.deepEqual(otherCanvas.getContext('webgl'), { kind: 'real', type: 'webgl' });
+
+    // Re-injection ordering (new.attach() before prev.dispose()) keeps the WebGL guard intact.
+    app2.attach();
+    app1.dispose();
+    assert.equal(nativeCanvas.getContext('webgl'), null);
+
+    app2.sync();
+    assert.equal(root.hasAttribute('data-cpt-power-slider'), true);
+
+    const particlesA = track.querySelector('.cpt-power-particles-a');
+    const particlesB = track.querySelector('.cpt-power-particles-b');
+    assert.ok(particlesA && particlesB);
+    const animA = particlesA.animations[0];
+    const animB = particlesB.animations[0];
+    assert.ok(animA && animB);
+
+    const clip = track.querySelector('.cpt-power-clip');
+    const surface = clip.querySelector('.cpt-power-surface');
+    assert.equal(clip.style.transform, 'translate3d(calc(calc(0% + 13px) - 100%),0,0)');
+    assert.equal(surface.style.transform, 'translate3d(calc(100% - calc(0% + 13px)),0,0)');
+
+    thumb.style.left = '';
+    thumb.style.transform = 'translateX(50px)';
+    track.getBoundingClientRect = () => ({ left: 10, width: 100 });
+    thumb.getBoundingClientRect = () => ({ left: 50, width: 20 });
+    for (const observer of observers) observer.trigger(thumb);
+    assert.equal(clip.style.transform, 'translate3d(calc(50% - 100%),0,0)');
+
+    // Stepping through tiers 0 -> 1 -> 2 -> 3 produces distinct colors and strictly faster particles.
+    const tierColors = [];
+    const tierRates = [];
+    for (let i = 0; i <= 3; i++) {
+      sliderInput.setAttribute('aria-valuenow', String(i));
+      root.setAttribute('data-highlighted', String(i === 3));
+      for (const obs of observers) obs.trigger(sliderInput);
+      tierColors.push([0, 1, 2, 3].map(k => root.style.getPropertyValue('--cpt-power-c' + k)).join(','));
+      tierRates.push(animA.playbackRate);
+    }
+    assert.equal(new Set(tierColors).size, 4, 'each tier should have a distinct color ramp');
+    for (let i = 1; i < tierRates.length; i++) {
+      assert.ok(tierRates[i] > tierRates[i - 1], `tier ${i} speed (${tierRates[i]}) should exceed tier ${i - 1} (${tierRates[i - 1]})`);
+    }
+
+    // Fast mode further increases particle speed and shifts palette.
+    const normalMaxRate = animA.playbackRate;
+    const normalMaxColor = tierColors[3];
+    root.setAttribute('data-fast-mode', 'true');
+    for (const obs of observers) obs.trigger(root);
+    assert.ok(animA.playbackRate > normalMaxRate, 'fast mode should accelerate particles');
+    const fastMaxColor = [0, 1, 2, 3].map(k => root.style.getPropertyValue('--cpt-power-c' + k)).join(',');
+    assert.notEqual(fastMaxColor, normalMaxColor, 'fast mode should shift gradient colors');
+
+    // Reduced motion pauses both particle animations.
+    root.setAttribute('data-reduced-motion', 'true');
+    for (const obs of observers) obs.trigger(root);
+    assert.equal(animA.playState, 'paused');
+    assert.equal(animB.playState, 'paused');
+
+    // Final dispose restores HTMLCanvasElement.prototype.getContext and cleans slider DOM.
+    app2.dispose();
+    assert.equal(root.hasAttribute('data-cpt-power-slider'), false);
+    assert.deepEqual(nativeCanvas.getContext('webgl'), { kind: 'real', type: 'webgl' });
+  } finally {
+    for (const [k, desc] of Object.entries(prevDescriptors)) {
+      if (desc === undefined) delete globalThis[k];
+      else Object.defineProperty(globalThis, k, desc);
+    }
+  }
+});
+
+test('power slider toggle persists, restores native slider when disabled, and respects saved false state', () => {
+  const { doc, view, powerSliderSwitch, MockMutationObserver, MockCanvas } = createMockEnv();
+  const prevDescriptors = Object.fromEntries(
+    ['document', 'window', 'localStorage', 'CSSStyleSheet', 'MutationObserver', 'HTMLCanvasElement', 'getComputedStyle', 'matchMedia']
+      .map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)])
+  );
+  const store = new Map();
+
+  for (const [k, v] of Object.entries({
+    document: doc,
+    window: { addEventListener() {}, removeEventListener() {} },
+    localStorage: {
+      getItem: key => (store.has(key) ? store.get(key) : null),
+      setItem: (key, val) => { store.set(key, String(val)); }
+    },
+    CSSStyleSheet: class { replaceSync() {} },
+    MutationObserver: MockMutationObserver,
+    HTMLCanvasElement: MockCanvas,
+    getComputedStyle: () => ({ color: '#367ff5', colorScheme: 'dark', borderRadius: '0px', overflow: 'visible', position: 'relative' }),
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+  })) {
+    Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true });
+  }
+
+  try {
+    const container = doc.createElement('div');
+    container.setAttribute('data-model-picker-power-slider', '');
+    const root = doc.createElement('span');
+    root.setAttribute('data-fast-mode', 'false');
+    root.setAttribute('data-highlighted', 'false');
+    const track = doc.createElement('span');
+    track.className = 'Track-eoFI82';
+    const range = doc.createElement('span');
+    range.className = 'Range-CJS9gM';
+    const nativeCanvas = doc.createElement('canvas');
+    range.append(nativeCanvas);
+    track.append(range);
+    const thumbRail = doc.createElement('div');
+    thumbRail.className = 'VisualThumbRail-hji66C';
+    const thumb = doc.createElement('span');
+    thumb.className = 'ThumbScale-Hvw8Fr';
+    thumb.style.left = 'calc(33% + 4px)';
+    thumbRail.append(thumb);
+    const sliderInput = doc.createElement('span');
+    sliderInput.className = 'ThumbInput-uGPr52';
+    sliderInput.setAttribute('role', 'slider');
+    sliderInput.setAttribute('aria-valuemin', '0');
+    sliderInput.setAttribute('aria-valuemax', '3');
+    sliderInput.setAttribute('aria-valuenow', '1');
+    root.append(track, thumbRail, sliderInput);
+    container.append(root);
+    doc.body.append(container);
+
+    const app = installAppearance(view, '', {}, () => {}, () => {}, null, '/* slider */');
+    app.attach();
+    app.sync();
+
+    assert.equal(powerSliderSwitch.checked, true);
+    assert.equal(root.hasAttribute('data-cpt-power-slider'), true);
+    assert.equal(nativeCanvas.getContext('webgl'), null);
+
+    // Disable via settings switch
+    powerSliderSwitch.checked = false;
+    powerSliderSwitch.onchange({ target: powerSliderSwitch });
+    assert.equal(root.hasAttribute('data-cpt-power-slider'), false);
+    assert.equal(track.querySelector('.cpt-power-clip'), null);
+    assert.equal(root.querySelector('.cpt-power-halo'), null);
+    assert.deepEqual(nativeCanvas.getContext('webgl'), { kind: 'real', type: 'webgl' });
+    assert.deepEqual(app.previewState(), { composer: false, sidebar: false });
+    assert.equal(JSON.parse(store.get('codex-powertools-flowing.appearance.v1')).powerSlider, false);
+
+    // A fresh instance loading saved powerSlider=false does not guard WebGL or enhance sliders
+    app.dispose();
+    const appDisabled = installAppearance(view, '', {}, () => {}, () => {}, null, '/* slider */');
+    appDisabled.attach();
+    appDisabled.sync();
+    assert.equal(powerSliderSwitch.checked, false);
+    assert.equal(root.hasAttribute('data-cpt-power-slider'), false);
+    assert.deepEqual(nativeCanvas.getContext('webgl'), { kind: 'real', type: 'webgl' });
+
+    // Re-enable via settings switch
+    powerSliderSwitch.checked = true;
+    powerSliderSwitch.onchange({ target: powerSliderSwitch });
+    assert.equal(root.hasAttribute('data-cpt-power-slider'), true);
+    assert.ok(track.querySelector('.cpt-power-clip'));
+    assert.equal(nativeCanvas.getContext('webgl'), null);
+    assert.equal(JSON.parse(store.get('codex-powertools-flowing.appearance.v1')).powerSlider, true);
+
+    appDisabled.dispose();
+  } finally {
+    for (const [k, desc] of Object.entries(prevDescriptors)) {
+      if (desc === undefined) delete globalThis[k];
+      else Object.defineProperty(globalThis, k, desc);
+    }
+  }
+});
+
+test('settings power-slider sample runs inside shadow view, follows visibility, and responds to tier/fast controls', () => {
+  const { doc, view, settings, powerSliderGroup, powerSliderSwitch, MockElement, MockMutationObserver, MockCanvas, observers } = createMockEnv();
+  const prevDescriptors = Object.fromEntries(
+    ['document', 'window', 'localStorage', 'CSSStyleSheet', 'MutationObserver', 'HTMLCanvasElement', 'getComputedStyle', 'matchMedia']
+      .map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)])
+  );
+  const store = new Map([
+    ['codex-powertools-flowing.appearance.v1', JSON.stringify({ composer: false, sidebar: false, powerSlider: true })]
+  ]);
+
+  for (const [k, v] of Object.entries({
+    document: doc,
+    window: { addEventListener() {}, removeEventListener() {} },
+    localStorage: {
+      getItem: key => (store.has(key) ? store.get(key) : null),
+      setItem: (key, val) => { store.set(key, String(val)); }
+    },
+    CSSStyleSheet: class { replaceSync() {} },
+    MutationObserver: MockMutationObserver,
+    HTMLCanvasElement: MockCanvas,
+    getComputedStyle: () => ({ color: '#367ff5', colorScheme: 'dark', borderRadius: '0px', overflow: 'visible', position: 'relative' }),
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+  })) {
+    Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true });
+  }
+
+  try {
+    const sampleShell = new MockElement('div');
+    sampleShell.setAttribute('id', 'power-slider-sample');
+    sampleShell.setAttribute('data-model-picker-power-slider', '');
+    const sampleRoot = new MockElement('span');
+    sampleRoot.setAttribute('data-fast-mode', 'false');
+    sampleRoot.setAttribute('data-highlighted', 'false');
+    const sampleTrack = new MockElement('span');
+    sampleTrack.className = 'Track-sample';
+    sampleTrack.getBoundingClientRect = () => ({ left: 0, width: 280 });
+    const sampleRange = new MockElement('span');
+    sampleRange.className = 'Range-sample';
+    const tickRail = new MockElement('span');
+    tickRail.className = 'TickRail-sample';
+    const ticks = Array.from({ length: 4 }, () => {
+      const tick = new MockElement('span');
+      tick.className = 'Tick-sample';
+      tickRail.append(tick);
+      return tick;
+    });
+    sampleTrack.append(sampleRange, tickRail);
+    const thumbRail = new MockElement('span');
+    thumbRail.className = 'VisualThumbRail-sample';
+    const sampleThumb = new MockElement('span');
+    sampleThumb.className = 'ThumbScale-sample';
+    thumbRail.append(sampleThumb);
+    const sampleInput = new MockElement('span');
+    sampleInput.className = 'ThumbInput-sample';
+    sampleInput.setAttribute('role', 'slider');
+    sampleInput.setAttribute('aria-valuemin', '0');
+    sampleInput.setAttribute('aria-valuemax', '3');
+    sampleInput.setAttribute('aria-valuenow', '2');
+    sampleRoot.append(sampleTrack, thumbRail, sampleInput);
+    sampleShell.append(sampleRoot);
+
+    const tierButtons = Array.from({ length: 4 }, (_, i) => {
+      const btn = new MockElement('button');
+      btn.setAttribute('data-power-tier', String(i));
+      return btn;
+    });
+    const fastBtn = new MockElement('button');
+    fastBtn.setAttribute('id', 'power-slider-fast');
+    fastBtn.setAttribute('aria-pressed', 'false');
+    powerSliderGroup.append(sampleShell, ...tierButtons, fastBtn);
+
+    const app = installAppearance(view, '', {}, () => {}, () => {}, null, '/* slider-css */');
+    app.attach();
+
+    // Shadow-DOM power slider CSS is injected into view on attach.
+    assert.ok(view.querySelectorAll('style').some(el => el.textContent.includes('/* slider-css */')));
+    // Default tier 2 positions thumb and native fallback range before enhancement.
+    assert.equal(sampleThumb.style.left, 'calc(66.667% - 4.33px)');
+    assert.equal(sampleRange.style.width, 'calc(66.667% - 4.33px)');
+    assert.equal(ticks.filter(t => t.getAttribute('data-selected') === 'true').length, 3);
+
+    // Hidden settings tab does not run sample particle animations.
+    app.sync();
+    assert.equal(sampleRoot.hasAttribute('data-cpt-power-slider'), false);
+
+    // Opening settings tab enhances the sample slider.
+    view.host.isConnected = true;
+    settings.hidden = false;
+    app.sync();
+    assert.equal(sampleRoot.hasAttribute('data-cpt-power-slider'), true);
+    const particlesA = sampleTrack.querySelector('.cpt-power-particles-a');
+    assert.ok(particlesA?.animations[0]);
+    const tier2Rate = particlesA.animations[0].playbackRate;
+
+    // Clicking tier 3 ("超高") updates attributes, thumb/range geometry, and accelerates particles.
+    tierButtons[3].onclick();
+    for (const obs of observers) {
+      obs.trigger(sampleInput);
+      obs.trigger(sampleRoot);
+      obs.trigger(sampleThumb);
+    }
+    assert.equal(sampleInput.getAttribute('aria-valuenow'), '3');
+    assert.equal(sampleRoot.getAttribute('data-highlighted'), 'true');
+    assert.equal(sampleThumb.style.left, 'calc(100% - 13px)');
+    assert.equal(sampleRange.style.width, 'calc(100% - 13px)');
+    assert.equal(tierButtons[3].getAttribute('aria-pressed'), 'true');
+    const tier3Rate = particlesA.animations[0].playbackRate;
+    assert.ok(tier3Rate > tier2Rate);
+
+    // Toggling fast mode updates data-fast-mode, aria-pressed, and further accelerates particles.
+    fastBtn.onclick();
+    for (const obs of observers) obs.trigger(sampleRoot);
+    assert.equal(sampleRoot.getAttribute('data-fast-mode'), 'true');
+    assert.equal(fastBtn.getAttribute('aria-pressed'), 'true');
+    assert.ok(particlesA.animations[0].playbackRate > tier3Rate);
+
+    // Turning off powerSlider removes particle layers while leaving native sample interactive.
+    powerSliderSwitch.checked = false;
+    powerSliderSwitch.onchange({ target: powerSliderSwitch });
+    assert.equal(sampleRoot.hasAttribute('data-cpt-power-slider'), false);
+    assert.equal(sampleTrack.querySelector('.cpt-power-clip'), null);
+    tierButtons[1].onclick();
+    assert.equal(sampleThumb.style.left, 'calc(33.333% + 4.33px)');
+    assert.equal(sampleRange.style.width, 'calc(33.333% + 4.33px)');
+
+    // Re-enabling and then hiding settings tab cleans up sample layers again.
+    powerSliderSwitch.checked = true;
+    powerSliderSwitch.onchange({ target: powerSliderSwitch });
+    assert.equal(sampleRoot.hasAttribute('data-cpt-power-slider'), true);
+    settings.hidden = true;
+    app.sync();
+    assert.equal(sampleRoot.hasAttribute('data-cpt-power-slider'), false);
+
+    app.dispose();
+    assert.equal(view.querySelectorAll('style').length, 0);
+  } finally {
+    for (const [k, desc] of Object.entries(prevDescriptors)) {
+      if (desc === undefined) delete globalThis[k];
+      else Object.defineProperty(globalThis, k, desc);
+    }
+  }
+});

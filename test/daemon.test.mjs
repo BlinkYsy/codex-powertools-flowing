@@ -1,0 +1,195 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, rm, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { buildLaunchAgentPlist, resolveStableNodePath } from '../desktop/agent.mjs';
+import { readActivePort, readActivePorts, resolveCodexEndpoint } from '../desktop/cdp.mjs';
+import { decideDaemonAction, findCodexProcesses, parseEtimeSeconds, pruneTrackedPids } from '../desktop/daemon.mjs';
+
+test('parseEtimeSeconds handles mm:ss, hh:mm:ss and dd-hh:mm:ss formats', () => {
+  assert.equal(parseEtimeSeconds('00:05'), 5);
+  assert.equal(parseEtimeSeconds('01:30'), 90);
+  assert.equal(parseEtimeSeconds('02:03:04'), 7384);
+  assert.equal(parseEtimeSeconds('1-02:03:04'), 93784);
+  assert.equal(parseEtimeSeconds('invalid'), Number.POSITIVE_INFINITY);
+});
+
+test('findCodexProcesses matches main app only and ignores helpers and preview profiles', () => {
+  const psOutput = [
+    '  101 00:03 /Applications/ChatGPT.app/Contents/MacOS/ChatGPT',
+    '  102 00:03 /Applications/ChatGPT.app/Contents/Frameworks/ChatGPT Helper (Renderer).app/Contents/MacOS/ChatGPT Helper (Renderer)',
+    '  103 00:02 /Applications/ChatGPT.app/Contents/MacOS/ChatGPT --user-data-dir=/tmp/preview --remote-debugging-port=9222',
+    '  104 00:10 /Applications/ChatGPT.app/Contents/MacOS/ChatGPT --remote-debugging-address=127.0.0.1 --remote-debugging-port=0',
+    '  105 00:12 /Applications/ChatGPT.app/Contents/MacOS/ChatGPT --remote-debugging-port=9222'
+  ].join('\n');
+
+  const procs = findCodexProcesses(psOutput);
+  assert.deepEqual(
+    procs.map(p => ({ pid: p.pid, hasCdp: p.hasCdp, cdpPort: p.cdpPort, elapsed: p.elapsedSeconds })),
+    [
+      { pid: 101, hasCdp: false, cdpPort: undefined, elapsed: 3 },
+      { pid: 104, hasCdp: true, cdpPort: '0', elapsed: 10 },
+      { pid: 105, hasCdp: true, cdpPort: '9222', elapsed: 12 }
+    ]
+  );
+});
+
+test('decideDaemonAction protects existing sessions and relaunches fresh plain launches with cooldown', () => {
+  const state = { ignoredPids: new Set([200]), handledPids: new Set(), lastRelaunchAt: 0 };
+
+  assert.deepEqual(decideDaemonAction([], state, { now: 1000 }), { action: 'idle' });
+
+  // Existing session snapshotted at startup must never be killed.
+  assert.deepEqual(
+    decideDaemonAction([{ pid: 200, hasCdp: false, elapsedSeconds: 2 }], state, { now: 1000 }),
+    { action: 'wait_restart', pid: 200, reason: 'existing' }
+  );
+
+  // Stale session running longer than threshold must not be killed.
+  assert.deepEqual(
+    decideDaemonAction([{ pid: 201, hasCdp: false, elapsedSeconds: 45 }], state, { now: 1000 }),
+    { action: 'wait_restart', pid: 201, reason: 'stale' }
+  );
+
+  // Fresh launch triggers seamless relaunch.
+  assert.deepEqual(
+    decideDaemonAction([{ pid: 202, hasCdp: false, elapsedSeconds: 2 }], state, { now: 50000 }),
+    { action: 'relaunch', pid: 202 }
+  );
+
+  // Cooldown prevents rapid relaunch loops.
+  state.lastRelaunchAt = 50000;
+  assert.deepEqual(
+    decideDaemonAction([{ pid: 203, hasCdp: false, elapsedSeconds: 1 }], state, { now: 52000 }),
+    { action: 'wait_restart', pid: 203, reason: 'cooldown' }
+  );
+
+  // Random port 0 resolves via DevToolsActivePort (undefined), explicit port passes through.
+  assert.deepEqual(
+    decideDaemonAction([{ pid: 204, hasCdp: true, cdpPort: '0', elapsedSeconds: 4 }], state, { now: 55000 }),
+    { action: 'attach', pid: 204, port: undefined }
+  );
+  assert.deepEqual(
+    decideDaemonAction([{ pid: 205, hasCdp: true, cdpPort: '9222', elapsedSeconds: 4 }], state, { now: 55000 }),
+    { action: 'attach', pid: 205, port: '9222' }
+  );
+});
+
+test('buildLaunchAgentPlist emits valid escaped LaunchAgent XML', () => {
+  const plist = buildLaunchAgentPlist({
+    label: 'com.codex-powertools-flowing.agent',
+    nodePath: '/opt/homebrew/bin/node',
+    daemonPath: '/Users/a&b/codex-powertools-flowing/desktop/daemon.mjs',
+    daemonArgs: ['--port', '0'],
+    logPath: "/Users/a&b/Library/Logs/codex-powertools-flowing/agent's.log"
+  });
+  assert.match(plist, /<string>com\.codex-powertools-flowing\.agent<\/string>/);
+  assert.match(plist, /<string>\/Users\/a&amp;b\/codex-powertools-flowing\/desktop\/daemon\.mjs<\/string>/);
+  assert.match(plist, /<string>--port<\/string>\n    <string>0<\/string>/);
+  assert.match(plist, /<string>\/Users\/a&amp;b\/Library\/Logs\/codex-powertools-flowing\/agent&apos;s\.log<\/string>/);
+  assert.match(plist, /<key>RunAtLoad<\/key>\n  <true\/>/);
+  assert.match(plist, /<key>ProcessType<\/key>\n  <string>Background<\/string>/);
+});
+
+test('readActivePort prefers Codex DevToolsActivePort and falls back to ChatGPT', async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'codex-cdp-port-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+
+  assert.equal(await readActivePort(home, { platform: 'darwin' }), undefined);
+
+  const chatgptDir = path.join(home, 'Library/Application Support/ChatGPT');
+  await mkdir(chatgptDir, { recursive: true });
+  await writeFile(path.join(chatgptDir, 'DevToolsActivePort'), '54321\n/devtools/browser/abc\n');
+  assert.equal(await readActivePort(home, { platform: 'darwin' }), '54321');
+
+  const codexDir = path.join(home, 'Library/Application Support/Codex');
+  await mkdir(codexDir, { recursive: true });
+  await writeFile(path.join(codexDir, 'DevToolsActivePort'), '61234\n/devtools/browser/def\n');
+  assert.equal(await readActivePort(home, { platform: 'darwin' }), '61234');
+  assert.deepEqual(await readActivePorts(home, { platform: 'darwin' }), ['61234', '54321']);
+
+  // Newer ChatGPT port file takes precedence over an older stale Codex port file.
+  const older = new Date('2026-11-01T00:00:00Z');
+  const newer = new Date('2026-12-01T00:00:00Z');
+  await utimes(path.join(codexDir, 'DevToolsActivePort'), older, older);
+  await utimes(path.join(chatgptDir, 'DevToolsActivePort'), newer, newer);
+  assert.deepEqual(await readActivePorts(home, { platform: 'darwin' }), ['54321', '61234']);
+});
+
+test('resolveCodexEndpoint falls back past stale ports and ignores incomplete targets', async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'codex-cdp-fallback-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+
+  const codexDir = path.join(home, 'Library/Application Support/Codex');
+  const chatgptDir = path.join(home, 'Library/Application Support/ChatGPT');
+  await Promise.all([mkdir(codexDir, { recursive: true }), mkdir(chatgptDir, { recursive: true })]);
+  await writeFile(path.join(codexDir, 'DevToolsActivePort'), '61111\n');
+  await writeFile(path.join(chatgptDir, 'DevToolsActivePort'), '62222\n');
+  const newer = new Date('2026-12-02T00:00:00Z');
+  const older = new Date('2026-12-01T00:00:00Z');
+  await utimes(path.join(codexDir, 'DevToolsActivePort'), newer, newer);
+  await utimes(path.join(chatgptDir, 'DevToolsActivePort'), older, older);
+
+  const tried = [];
+  const resolved = await resolveCodexEndpoint(undefined, {
+    homeDir: home,
+    platform: 'darwin',
+    fetchImpl: async url => {
+      tried.push(url);
+      if (url.includes(':61111/')) throw Error('ECONNREFUSED');
+      return {
+        ok: true,
+        json: async () => [
+          { type: 'page', url: 'app://-/missing-ws' },
+          { type: 'page', webSocketDebuggerUrl: 'ws://127.0.0.1:62222/devtools/page/no-url' },
+          { type: 'page', url: 'app://-/codex', webSocketDebuggerUrl: 'ws://127.0.0.1:62222/devtools/page/1' }
+        ]
+      };
+    }
+  });
+
+  assert.deepEqual(tried, [
+    'http://127.0.0.1:61111/json/list',
+    'http://127.0.0.1:62222/json/list'
+  ]);
+  assert.equal(resolved.port, '62222');
+  assert.equal(resolved.targets.length, 1);
+  assert.equal(resolved.targets[0].url, 'app://-/codex');
+});
+
+test('resolveStableNodePath prefers Homebrew symlink and unwraps ephemeral multishell symlinks', async () => {
+  const map = new Map([
+    ['/opt/homebrew/Cellar/node/22.15.0/bin/node', '/opt/homebrew/Cellar/node/22.15.0/bin/node'],
+    ['/opt/homebrew/bin/node', '/opt/homebrew/Cellar/node/22.15.0/bin/node'],
+    ['/var/folders/ab/cd/T/fnm_multishells/12345/bin/node', '/Users/demo/.local/share/fnm/node-versions/v22.15.0/installation/bin/node'],
+    ['/Users/demo/.nvm/versions/node/v22.15.0/bin/node', '/Users/demo/.nvm/versions/node/v22.15.0/bin/node']
+  ]);
+  const realpathImpl = async p => {
+    if (!map.has(p)) throw Object.assign(Error('ENOENT'), { code: 'ENOENT' });
+    return map.get(p);
+  };
+
+  assert.equal(
+    await resolveStableNodePath('/opt/homebrew/Cellar/node/22.15.0/bin/node', { realpathImpl, stableCandidates: ['/opt/homebrew/bin/node'] }),
+    '/opt/homebrew/bin/node'
+  );
+  assert.equal(
+    await resolveStableNodePath('/var/folders/ab/cd/T/fnm_multishells/12345/bin/node', { realpathImpl, stableCandidates: ['/opt/homebrew/bin/node'] }),
+    '/Users/demo/.local/share/fnm/node-versions/v22.15.0/installation/bin/node'
+  );
+  assert.equal(
+    await resolveStableNodePath('/Users/demo/.nvm/versions/node/v22.15.0/bin/node', { realpathImpl, stableCandidates: ['/opt/homebrew/bin/node'] }),
+    '/Users/demo/.nvm/versions/node/v22.15.0/bin/node'
+  );
+});
+
+test('pruneTrackedPids drops exited PIDs while keeping active ones', () => {
+  const state = {
+    ignoredPids: new Set([101, 202]),
+    handledPids: new Set([202, 303])
+  };
+  pruneTrackedPids(state, [{ pid: 202 }]);
+  assert.deepEqual([...state.ignoredPids], [202]);
+  assert.deepEqual([...state.handledPids], [202]);
+});
