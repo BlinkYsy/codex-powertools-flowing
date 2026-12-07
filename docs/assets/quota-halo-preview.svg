@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="432" viewBox="0 0 1040 432" role="img" aria-labelledby="t d">
+<title id="t">Codex Powertools Flowing quota-halo illustration</title><desc id="d">Five-hour remaining 62 percent; weekly remaining 35 percent. Auto mode uses 35 percent and displays an amber halo. All values are simulated.</desc>
+<defs><linearGradient id="bg" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#18232e"/><stop offset="1" stop-color="#12151d"/></linearGradient><filter id="glow" x="-12%" y="-20%" width="124%" height="140%"><feGaussianBlur stdDeviation="5"/></filter></defs>
+<rect x="1" y="1" width="1038" height="430" rx="24" fill="url(#bg)" stroke="#364350" stroke-width="2"/>
+<g font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+<text x="44" y="59" fill="#f3f7fa" font-size="28" font-weight="700">Composer quota halo</text>
+<text x="44" y="90" fill="#9babb9" font-size="16">Remaining allowance, at a glance</text>
+<rect x="812" y="37" width="183" height="34" rx="17" fill="#222e39" stroke="#3b4a58"/><text x="903" y="59" text-anchor="middle" fill="#bdcbd7" font-size="13">SIMULATED PREVIEW</text>
+<rect x="44" y="124" width="600" height="210" rx="22" fill="#191f29"/>
+<path id="edge" d="M66 124H622Q644 124 644 146V312Q644 334 622 334H66Q44 334 44 312V146Q44 124 66 124Z" pathLength="100" fill="none" stroke="#624a29" stroke-width="2.5"/>
+<use href="#edge" stroke-dasharray="35 65" stroke-dashoffset="-65" style="stroke:#ffb846;stroke-width:8;opacity:.5" filter="url(#glow)"/>
+<use href="#edge" stroke-dasharray="35 65" stroke-dashoffset="-65" style="stroke:#ffb846;stroke-width:3"/>
+<text x="70" y="171" fill="#8998a7" font-size="16">Ask Codex to make a change…</text>
+<text x="72" y="308" fill="#a2afbd" font-size="24">+</text>
+<circle cx="603" cy="294" r="18" fill="#edf1f5"/><path d="M603 302v-15m-6 6 6-6 6 6" fill="none" stroke="#202a33" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="676" y="124" width="319" height="210" rx="20" fill="#19222c" stroke="#334150"/>
+<text x="700" y="162" fill="#93a4b4" font-size="14">ACTIVE PERIOD · AUTO</text>
+<text x="700" y="209" fill="#f9bd58" font-size="38" font-weight="700">35%</text>
+<text x="785" y="208" fill="#becbd5" font-size="16">remaining</text>
+<path d="M700 230H970" stroke="#364350"/>
+<text x="700" y="262" fill="#bfccd6" font-size="15">5-hour allowance</text><text x="970" y="262" text-anchor="end" fill="#62d7c8" font-size="16" font-weight="650">62%</text>
+<text x="700" y="296" fill="#bfccd6" font-size="15">Weekly allowance</text><text x="970" y="296" text-anchor="end" fill="#f9bd58" font-size="16" font-weight="650">35%</text>
+<circle cx="52" cy="378" r="6" fill="#14b8a6"/><text x="68" y="383" fill="#b4c2ce" font-size="14">50% or more</text>
+<circle cx="213" cy="378" r="6" fill="#f59e0b"/><text x="229" y="383" fill="#b4c2ce" font-size="14">20–49%</text>
+<circle cx="338" cy="378" r="6" fill="#ef4444"/><text x="354" y="383" fill="#b4c2ce" font-size="14">Below 20%</text>
+</g></svg>

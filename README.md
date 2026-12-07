@@ -1,47 +1,91 @@
+<div align="center">
+
 # Codex Powertools Flowing
 
-为 Codex 桌面端增加可调的**输入框额度光环**。这是社区衍生版，不是 OpenAI 官方插件。首版面向 Windows，保留上游用量看板、输入框流光和侧栏动效。
+**在输入框边缘看额度。查用量，不用离开 Codex。**
 
-[English](README.en.md) · [发布说明](docs/RELEASE.md) · [MIT](LICENSE)
+[![GitHub Release](https://img.shields.io/github/v/release/BlinkYsy/codex-powertools-flowing)](https://github.com/BlinkYsy/codex-powertools-flowing/releases/latest)
+[![Windows](https://img.shields.io/badge/Platform-Windows-0078D4)](#windows-快速开始)
+[![Node.js 22+](https://img.shields.io/badge/Node.js-22%2B-43853D)](package.json)
+[![MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
 
-## 额度光环
+[下载最新版](https://github.com/BlinkYsy/codex-powertools-flowing/releases/latest) · [English](README.en.md) · [版本说明](docs/RELEASE.md)
 
-- **周期**：自动取 5 小时与周限额剩余百分比中的较低项，也可固定为单个周期。
-- **外观**：线宽、发光强度、已用轨道不透明度都能单独调整；可用模拟额度预览，不影响真实数据。
-- **颜色**：≥50% 青绿，20% 至不到 50% 琥珀，低于 20% 红。光环沿输入框顺时针反映消耗。
-- **数据**：能识别独立模型额度时优先显示，否则显示 Codex 共享额度。没有有效额度时不画真实光环；预览始终可以使用。
-- 光环跟随输入框尺寸变化，设置区和侧栏动效使用相同的左右留白。它与原有流光独立，默认关闭。
+</div>
 
-## Windows 安装
+## Flowing 有什么不同？
 
-需要 Codex 桌面端、Node.js 22+ 和 PowerShell。不需要 `npm install`。如果正在运行上游 Powertools 或旧光环，请先退出或停用它们，避免两个叠层同时工作。
+Flowing 是基于 [Codex Powertools v0.3.0](https://github.com/gaoyang/codex-powertools/releases/tag/v0.3.0) 的社区衍生版，不是 OpenAI 官方插件。原版的用量看板、工作时流光、侧栏动效和像素浪潮继续保留。**Flowing 新增的是独立的额度光环：即使 Codex 空闲，也能从输入框边缘看剩余额度。**
 
-1. 下载 GitHub Releases 中的 ZIP，解压到长期保留的目录。
-2. 在含 `package.json` 的目录运行：
+| 功能 | 怎么用 |
+| --- | --- |
+| 输入框额度光环 | 在 **设置 → 输入框额度光环** 中开启，默认关闭；与工作时流光独立 |
+| 额度周期 | 可固定显示 **5 小时**或**周限额**；**自动**取两者中剩余百分比较低的一项 |
+| 外观微调 | 可调线宽、发光强度和已用轨道不透明度。拖动预览滑块只改变示例，不消耗额度 |
+| 本机用量看板 | 从左侧的 Flowing 图标进入，查看请求、用量和已采样的额度 |
 
-   ```powershell
+## 效果预览
+
+![额度光环机制示意：5 小时剩余 62%，周限额剩余 35%，自动模式因此显示琥珀色。](docs/assets/quota-halo-preview.svg)
+
+*示意图使用模拟数据，不是账户截图。*
+
+| 剩余额度 | 显示颜色 |
+| --- | --- |
+| 50% 及以上 | 青绿 |
+| 20% 至不到 50% | 琥珀 |
+| 低于 20% | 红色 |
+
+边框随输入框高度和圆角变化。能匹配到当前模型独立额度时优先显示；没有匹配时显示 Codex 共享额度。没有可用数据或数据已过重置时间时，不显示真实光环，设置里的预览仍可用。
+
+## Windows 快速开始
+
+**需要：** Codex 桌面端、Node.js 22+ 和 PowerShell。无需运行 `npm install`。
+
+1. 在 [GitHub Releases](https://github.com/BlinkYsy/codex-powertools-flowing/releases/latest) 下载 Flowing 的 ZIP，解压到准备长期保留的目录。
+2. 如果上游 Powertools 或其他输入框光环正在运行，先停用旧工具，避免两层边框同时绘制。
+3. 在含 `package.json` 的目录打开 PowerShell：
+
+   ~~~powershell
+   node --version
    npm.cmd run setup
    npm.cmd run status
-   ```
+   ~~~
 
-   如果自动检测不到 Microsoft Store 版 Codex，可显式指定主应用包：
+4. **保存工作，完全退出并重新打开 Codex。** 从左侧打开 **Codex Powertools Flowing → 设置 → 输入框额度光环**，先试预览，再开启真实光环。
 
-   ```powershell
-   npm.cmd run setup -- --app msix:OpenAI.Codex_2p2nqsd0c76g0
-   ```
+### 想让 Codex 帮你安装？
 
-3. 保存工作、完全退出再重新打开 Codex。左侧打开 **Codex Powertools Flowing → 设置 → 输入框额度光环**。
+可把下面这段交给有本机终端权限的助手：
 
-设置和后台文件独立于上游版。工具通过本机回环调试连接接入 Codex 界面，用量看板读取本机 Codex 数据；安装会登记当前用户的后台自启。首版不连接上游自动更新，升级请手动下载本项目新版。上游自带的自动额度周期功能是另外的可选项，只有主动开启才会执行请求。
+~~~text
+请在这台 Windows 电脑上安装 BlinkYsy/codex-powertools-flowing。
+从 GitHub Releases 下载正式版 ZIP，验证 SHA256SUMS.txt 中对应包的校验值。
+检查 Node.js 版本，在解压后的项目目录执行 npm.cmd run setup 和 npm.cmd run status。
+不要清理我的 Codex 会话，不要强制退出当前 Codex。若要重开客户端，请先通知我。
+~~~
 
-退出/卸载此改版：
+## 常见问题
 
-```powershell
-npm.cmd run uninstall
-```
+**安装后没有侧栏图标？** 先确认 Codex 已完全退出并重开，不是只关掉窗口。再运行 `npm.cmd run status`，检查后台和目标应用。
 
-开发：`node --test`。从 GitHub 的源码 ZIP 而非 Git 仓库运行全量测试时，部分发布元数据测试要求有 Git 历史。
+**Microsoft Store 版没有被识别？** 如果应用包是 `OpenAI.Codex_2p2nqsd0c76g0`，可显式指定：
 
-## 致谢
+~~~powershell
+npm.cmd run setup -- --app msix:OpenAI.Codex_2p2nqsd0c76g0
+npm.cmd run status -- --app msix:OpenAI.Codex_2p2nqsd0c76g0
+~~~
 
-基于 [gaoyang/codex-powertools v0.3.0](https://github.com/gaoyang/codex-powertools/releases/tag/v0.3.0)（MIT）。原始版权声明保留于 [LICENSE](LICENSE)。原流光组件源自 [Agy Powertools](https://github.com/WhiteBr1ck/agy-powertools)，其 MIT 声明保留于 [desktop/vendor/agy/LICENSE](desktop/vendor/agy/LICENSE)。
+**有预览、没光环？** 检查实际光环开关，再去 **额度** 页看是否有有效数据。选定的周期没有有效额度时，可以切到 **自动**检查另一个周期。预览使用模拟值，不代表已经拿到真实额度。
+
+**怎么升级或卸载？** 升级时下载本项目的新 Release，再运行安装命令。卸载时在项目目录执行 `npm.cmd run uninstall`。Flowing 不跟随上游版本自动更新。
+
+## 数据与权限
+
+- 使用本机回环调试连接接入 Codex 界面，并读取本机 Codex 用量记录。后台以当前用户运行，安装会尝试登记当前用户自启。
+- 看板反映本机能读取到的数据，不是跨设备汇总；配置里选了另一份日志目录时，数据范围也相应变化。Node.js 22.15+ 或 24+ 推荐用于读取压缩历史。
+- 额度环是显示功能，不发送请求。上游保留的「自动开启下一轮 5 小时额度」是独立功能，只在主动启用后才会请求，不是光环所需。
+
+## 开发与许可
+
+从 Git 检出源码后运行 `npm test`。发布包保留 [MIT 许可证](LICENSE)。感谢 [gaoyang/codex-powertools](https://github.com/gaoyang/codex-powertools) 和 [Agy Powertools](https://github.com/WhiteBr1ck/agy-powertools)；后者的许可声明见 [vendor LICENSE](desktop/vendor/agy/LICENSE)。
