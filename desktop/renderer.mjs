@@ -920,7 +920,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
   window.addEventListener('popstate', close);
   window.addEventListener('resize', hideTip);
   const observer = new MutationObserver(schedule);
-  observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-sidebar-destination','aria-label','hidden','inert','title','role','data-app-action-sidebar-thread-active','class','data-model-id','data-model-slug'] });
+  observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-sidebar-destination','aria-label','hidden','inert','title','role','data-app-action-sidebar-thread-active','data-composer-placement','data-testid','class','data-model-id','data-model-slug'] });
   observer.observe(document.documentElement,{ attributes:true, attributeFilter:['class','style','data-theme','lang'] });
   mount();
   const api = {

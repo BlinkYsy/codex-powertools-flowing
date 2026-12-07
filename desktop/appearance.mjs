@@ -369,7 +369,7 @@ export function installAppearance(view, css, limit, mountComposer, createProgram
       const codexInput = frame.querySelector(codexEditor);
       const input = codexInput ?? frame.querySelector(editor);
       if (!input) continue;
-      if (settings.quotaHalo && frame.checkVisibility() && !input.closest('[inert]')) quotaFrames.set(frame,root);
+      if (settings.quotaHalo && !working && !beam && frame.checkVisibility() && !input.closest('[inert]')) quotaFrames.set(frame,root);
       if (beam) wanted.set(frame,'composer');
       else if (idleEffectEnabled && !working && codexInput?.checkVisibility() && !codexInput.closest('[inert]')) {
         wanted.set(frame,selectedEffect);

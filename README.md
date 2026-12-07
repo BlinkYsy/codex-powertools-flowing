@@ -15,7 +15,7 @@
 
 ## Flowing 有什么不同？
 
-Flowing 是基于 [Codex Powertools v0.3.0](https://github.com/gaoyang/codex-powertools/releases/tag/v0.3.0) 的社区衍生版，不是 OpenAI 官方插件。原版的用量看板、工作时流光、侧栏动效和像素浪潮继续保留。**Flowing 新增的是独立的额度光环：即使 Codex 空闲，也能从输入框边缘看剩余额度。**
+Flowing 是基于 [Codex Powertools v0.3.0](https://github.com/gaoyang/codex-powertools/releases/tag/v0.3.0) 的社区衍生版，不是 OpenAI 官方插件。原版的用量看板、工作时流光、侧栏动效和像素浪潮继续保留。**Flowing 新增的是独立的额度光环：仅在 Codex 空闲时从输入框边缘显示剩余额度；工作时不与原流光叠加。**
 
 | 功能 | 怎么用 |
 | --- | --- |

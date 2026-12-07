@@ -14,7 +14,7 @@
 
 ## What's different?
 
-Flowing is an unofficial community fork of [Codex Powertools v0.3.0](https://github.com/gaoyang/codex-powertools/releases/tag/v0.3.0). It retains the local dashboard and existing motion effects, and adds a separate composer quota halo that can stay visible when Codex is idle.
+Flowing is an unofficial community fork of [Codex Powertools v0.3.0](https://github.com/gaoyang/codex-powertools/releases/tag/v0.3.0). It retains the local dashboard and existing motion effects, and adds a separate composer quota halo that appears only while Codex is idle, never on top of the working beam.
 
 ![Illustration: a 62% five-hour allowance and a 35% weekly allowance give an amber halo in Auto mode.](docs/assets/quota-halo-preview.svg)
 

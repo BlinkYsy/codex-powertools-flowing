@@ -141,7 +141,7 @@ export const MESSAGES = {
     'settings.language.en': 'English',
 
     'settings.quotaHalo.title': '输入框额度光环',
-    'settings.quotaHalo.desc': '默认关闭。额度沿输入框边缘顺时针消耗：≥50% 青绿，20%–49% 琥珀，低于 20% 红。',
+    'settings.quotaHalo.desc': '默认关闭，仅空闲时显示。额度沿输入框边缘顺时针消耗：≥50% 青绿，20%–49% 琥珀，低于 20% 红。',
     'settings.quotaHalo.period': '光环额度周期',
     'settings.quotaHalo.periodDesc': '自动取 5 小时与周限额中较低一项。',
     'settings.quotaHalo.auto': '自动（较低项）',
@@ -382,7 +382,7 @@ export const MESSAGES = {
     'settings.language.en': 'English',
 
     'settings.quotaHalo.title': 'Composer quota halo',
-    'settings.quotaHalo.desc': 'Off by default. Quota is consumed clockwise around the composer: teal at 50% or more, amber at 20–49%, and red below 20%.',
+    'settings.quotaHalo.desc': 'Off by default; only shown while idle. Quota is consumed clockwise around the composer: teal at 50% or more, amber at 20–49%, and red below 20%.',
     'settings.quotaHalo.period': 'Quota window',
     'settings.quotaHalo.periodDesc': 'Auto selects the lower remaining allowance of the 5-hour and weekly windows.',
     'settings.quotaHalo.auto': 'Auto (lower allowance)',

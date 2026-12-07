@@ -359,6 +359,76 @@ test('composer effects keep their selection and preview independently of the idl
   }
 });
 
+test('quota halo only targets idle composers and yields to workspace beam preview', () => {
+  const { doc, view } = createMockEnv();
+  let saved = JSON.stringify({ quotaHalo: true, composer: true, sidebar: false, powerSlider: false });
+  const globals = {
+    document: doc,
+    window: { addEventListener() {}, removeEventListener() {} },
+    localStorage: { getItem: () => saved, setItem: (_key, value) => { saved = value; } },
+    CSSStyleSheet: class { replaceSync() {} },
+    getComputedStyle: () => ({ color: '#367ff5', colorScheme: 'dark', position: 'relative' })
+  };
+  const before = Object.fromEntries(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { value, configurable: true });
+  let app;
+  try {
+    const composer = doc.createElement('div');
+    composer.setAttribute('data-codex-composer-root', '');
+    composer.dataset.composerPlacement = 'thread';
+    const input = doc.createElement('div');
+    input.setAttribute('data-codex-composer', '');
+    const send = doc.createElement('button');
+    send.setAttribute('aria-label', 'Send');
+    const row = doc.createElement('div');
+    row.setAttribute('data-app-action-sidebar-thread-row', '');
+    const spinner = doc.createElement('span');
+    spinner.setAttribute('role', 'status');
+    spinner.setAttribute('aria-label', 'Working');
+    composer.append(input, send);
+    doc.body.append(composer, row);
+    let frames;
+    const halo = () => ({ sync(value) { frames = value; }, dispose() {} });
+    app = installAppearance(view, '', null, () => ({ update() {}, dispose() {} }), null, null, '', null, {}, halo);
+    app.attach();
+    const assertEffects = (quota, beam) => {
+      app.sync();
+      assert.equal(frames.has(composer), quota, 'quota halo visibility');
+      assert.equal(composer.children.some(child => child.dataset.cptBeam === 'composer'), beam, 'work beam visibility');
+    };
+    assertEffects(true, false);
+
+    send.setAttribute('aria-label', 'Stop');
+    assertEffects(false, true);
+    const composerSwitch = view.querySelector('#composer-options').querySelector('input[type=checkbox]');
+    composerSwitch.checked = false;
+    composerSwitch.onchange({ target: composerSwitch });
+    assertEffects(false, false);
+    send.setAttribute('aria-label', 'Send');
+    assertEffects(true, false);
+
+    composerSwitch.checked = true;
+    composerSwitch.onchange({ target: composerSwitch });
+    row.append(spinner);
+    row.setAttribute('data-app-action-sidebar-thread-active', 'true');
+    assertEffects(false, true);
+    row.removeAttribute('data-app-action-sidebar-thread-active');
+    assertEffects(true, false);
+
+    const preview = view.querySelector('#composer-options').querySelector('.try');
+    preview.onclick();
+    assertEffects(false, true);
+    preview.onclick();
+    assertEffects(true, false);
+  } finally {
+    app?.dispose();
+    for (const key of Object.keys(globals)) {
+      if (before[key]) Object.defineProperty(globalThis, key, before[key]);
+      else delete globalThis[key];
+    }
+  }
+});
+
 test('power-slider CSS includes circular particles, @property stops, and no :has()', async () => {
   const css = await readFile(new URL('../desktop/power-slider.css', import.meta.url), 'utf8');
   assert.match(css, /@property --cpt-power-c0/);
