@@ -20,6 +20,12 @@ Flowing is an unofficial community fork of [Codex Powertools v0.3.0](https://git
 
 *Illustration with simulated data, not an account screenshot.*
 
+### Settings screenshot
+
+![Settings panel showing the quota period, stroke width, glow, used-track opacity, and simulated remaining allowance.](docs/assets/quota-halo-settings.png)
+
+Open **Settings → Composer quota halo** and use the top-right switch to enable the actual halo. The period picker selects the allowance to track. The three appearance sliders adjust stroke width, glow, and used-track opacity. The last slider changes the preview only: the **51%** shown here is simulated and produces a teal halo.
+
 | Control | Behavior |
 | --- | --- |
 | Quota period | Choose the five-hour limit, weekly limit, or the lower remaining percentage in Auto mode |
