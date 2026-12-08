@@ -54,6 +54,21 @@ export function findCodexProcesses(psOutput, appPath = DEFAULT_APP_PATH) {
   return processes;
 }
 
+// Windows may restore Codex moments before the login agent starts. Only the
+// launcher at login can opt a single, demonstrably fresh process into recovery.
+export function startupGuard(processes, { now = Date.now(), shellStartedAt, loginSessionId } = {}) {
+  const [plain] = processes;
+  const loginRace = processes.length === 1 && plain && !plain.hasCdp
+    && Number.isFinite(shellStartedAt) && now - shellStartedAt >= 0 && now - shellStartedAt <= 60_000
+    && Number.isInteger(loginSessionId) && loginSessionId > 0 && plain.sessionId === loginSessionId
+    && Number.isFinite(plain.creationMs) && plain.creationMs >= shellStartedAt
+    && now - plain.creationMs >= 0 && now - plain.creationMs <= 15_000;
+  return {
+    ignoredPids: new Set(processes.filter(proc => !proc.hasCdp && (!loginRace || proc !== plain)).map(proc => proc.pid)),
+    loginRacePid: loginRace ? plain.pid : null
+  };
+}
+
 export function decideDaemonAction(processes, state, options = {}) {
   if (!processes.length) return { action: 'idle' };
   const cdpProc = processes.find(proc => proc.hasCdp);
@@ -77,7 +92,7 @@ export function decideDaemonAction(processes, state, options = {}) {
   if (state.lastRelaunchAt && now - state.lastRelaunchAt < cooldownMs) {
     return { action: 'wait_restart', pid: plain.pid, reason: 'cooldown' };
   }
-  return { action: 'relaunch', pid: plain.pid };
+  return { action: 'relaunch', pid: plain.pid, ...(plain.pid === state.loginRacePid ? { gracefulOnly: true } : {}) };
 }
 
 export async function listCodexProcesses(appPath = process.platform === 'darwin' ? DEFAULT_APP_PATH : undefined, options = {}) {
@@ -165,15 +180,13 @@ export async function runDaemon(options = {}) {
   const mountOnce = await createSidebarMounter({ home: options.home, app: macAppPath ?? options.app, watch: true, cache: true, updates: options.updates });
   mountOnce.warmup();
   const state = {
-    ignoredPids: new Set(),
+    ...startupGuard(await listProcesses(), {
+      shellStartedAt: isWin ? Number(process.env.CPT_FLOWING_LOGIN_SHELL_MS || NaN) : undefined,
+      loginSessionId: isWin ? Number(process.env.CPT_FLOWING_LOGIN_SESSION_ID || NaN) : undefined
+    }),
     handledPids: new Set(),
     lastRelaunchAt: 0
   };
-
-  // Snapshot already-running plain Codex instances at startup so we never interrupt active chats.
-  for (const proc of await listProcesses()) {
-    if (!proc.hasCdp) state.ignoredPids.add(proc.pid);
-  }
 
   let running = true;
   const stop = () => { running = false; };
@@ -210,7 +223,9 @@ export async function runDaemon(options = {}) {
         } else if (decision.action === 'relaunch') {
           state.handledPids.add(decision.pid);
           state.lastRelaunchAt = Date.now();
-          setStatus(`检测到新启动的 Codex（PID ${decision.pid}），正在无感启用调试端口`);
+          setStatus(decision.gracefulOnly
+            ? `检测到 Windows 登录时抢先打开的 Codex（PID ${decision.pid}），尝试正常关闭后重新打开`
+            : `检测到新启动的 Codex（PID ${decision.pid}），正在无感启用调试端口`);
           let ok;
           if (isWin) {
             const matched = processes.find(proc => proc.pid === decision.pid);
@@ -222,7 +237,8 @@ export async function runDaemon(options = {}) {
             const relaunchTarget = winTarget ?? (matched?.executablePath
               ? { kind: 'exe', executablePath: matched.executablePath, exeName: path.basename(matched.executablePath) }
               : options.app);
-            ok = await relaunchWindowsCodexProcess(decision.pid, relaunchTarget, cdpPort);
+            ok = await relaunchWindowsCodexProcess(decision.pid, relaunchTarget, cdpPort, { force: !decision.gracefulOnly });
+            if (decision.gracefulOnly) state.loginRacePid = null;
           } else {
             ok = await relaunchCodexProcess(decision.pid, macAppPath, cdpPort);
           }

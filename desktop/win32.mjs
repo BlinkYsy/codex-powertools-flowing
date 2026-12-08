@@ -66,7 +66,14 @@ export function defaultWindowsLogPath(homeDir = homedir(), env = process.env) {
 export function buildWindowsStartScript({ nodePath, supervisorPath, daemonArgs = [] }) {
   const argLine = [supervisorPath, ...daemonArgs].map(quoteWindowsArg).join(' ');
   return [
+    'param([switch]$LoginStartup)',
     "$ErrorActionPreference = 'Stop'",
+    'Remove-Item Env:CPT_FLOWING_LOGIN_SHELL_MS, Env:CPT_FLOWING_LOGIN_SESSION_ID -ErrorAction SilentlyContinue',
+    'if ($LoginStartup) {',
+    '  $session = (Get-Process -Id $PID).SessionId',
+    '  $shell = Get-Process explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session } | Sort-Object StartTime | Select-Object -First 1',
+    '  if ($shell) { try { $env:CPT_FLOWING_LOGIN_SHELL_MS = [DateTimeOffset]::new($shell.StartTime).ToUnixTimeMilliseconds().ToString(); $env:CPT_FLOWING_LOGIN_SESSION_ID = $session.ToString() } catch {} }',
+    '}',
     `$nodePath = '${escapePowerShellSingleQuoted(nodePath)}'`,
     `$argLine = '${escapePowerShellSingleQuoted(argLine)}'`,
     'Start-Process -FilePath $nodePath -ArgumentList $argLine -WindowStyle Hidden',
@@ -75,7 +82,7 @@ export function buildWindowsStartScript({ nodePath, supervisorPath, daemonArgs =
 }
 
 export function buildWindowsAutostartCommand(startScriptPath) {
-  return `powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "${startScriptPath}"`;
+  return `powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "${startScriptPath}" -LoginStartup`;
 }
 
 export function isLikelyWindowsCliProcess(executablePath, commandLine) {
@@ -184,6 +191,8 @@ export function findWindowsCodexProcesses(rawInput, target = null, nowMs = Date.
       name,
       executablePath,
       elapsedSeconds,
+      creationMs,
+      sessionId: row.sessionId ?? row.SessionId,
       command,
       hasCdp: Boolean(portMatch),
       cdpPort: portMatch ? portMatch[1] : undefined
@@ -398,6 +407,7 @@ $procs = @(Get-CimInstance Win32_Process -Filter $filter | ForEach-Object {
     name = [string]$_.Name
     executablePath = [string]$_.ExecutablePath
     commandLine = [string]$_.CommandLine
+    sessionId = [int]$_.SessionId
     creationMs = if ($_.CreationDate) { [DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds() } else { $null }
   }
 })
@@ -420,6 +430,7 @@ while ($true) {
       name = [string]$_.Name
       executablePath = [string]$_.ExecutablePath
       commandLine = [string]$_.CommandLine
+      sessionId = [int]$_.SessionId
       creationMs = if ($_.CreationDate) { [DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds() } else { $null }
     }
   })
@@ -637,7 +648,8 @@ export async function relaunchWindowsCodexProcess(pid, targetOrSpec, port = '0',
     delayImpl = delay,
     launchImpl = launchWindowsCodexWithCdp,
     graceTimeoutMs = 1500,
-    forceTimeoutMs = 3500
+    forceTimeoutMs = 3500,
+    force = true
   } = options;
 
   // Abort if the target process has already exited (e.g. closed by user or another takeover)
@@ -662,6 +674,8 @@ export async function relaunchWindowsCodexProcess(pid, targetOrSpec, port = '0',
       await delayImpl(150);
     }
   }
+
+  if (!force && (!gracefulSent || isAliveImpl(pid))) return false;
 
   // 2. If still running (no window yet, or close-to-tray ignored WM_CLOSE),
   //    force-terminate the process tree so Electron helpers release profile locks.

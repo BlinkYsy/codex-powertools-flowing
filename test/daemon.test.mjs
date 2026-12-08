@@ -3,9 +3,10 @@ import { mkdtemp, mkdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { installSidebar } from '../desktop/renderer.mjs';
 import { buildLaunchAgentPlist, resolveStableNodePath } from '../desktop/agent.mjs';
 import { readActivePort, readActivePorts, resolveCodexEndpoint } from '../desktop/cdp.mjs';
-import { decideDaemonAction, findCodexProcesses, parseEtimeSeconds, pruneTrackedPids } from '../desktop/daemon.mjs';
+import { decideDaemonAction, findCodexProcesses, parseEtimeSeconds, pruneTrackedPids, startupGuard } from '../desktop/daemon.mjs';
 
 test('parseEtimeSeconds handles mm:ss, hh:mm:ss and dd-hh:mm:ss formats', () => {
   assert.equal(parseEtimeSeconds('00:05'), 5);
@@ -74,6 +75,37 @@ test('decideDaemonAction protects existing sessions and relaunches fresh plain l
     decideDaemonAction([{ pid: 205, hasCdp: true, cdpPort: '9222', elapsedSeconds: 4 }], state, { now: 55000 }),
     { action: 'attach', pid: 205, port: '9222' }
   );
+});
+
+test('Windows login handles a single fresh Codex launch without unlocking existing sessions', () => {
+  const now = 100_000;
+  const boot = 78_000;
+  const plain = { pid: 10, hasCdp: false, elapsedSeconds: 2, creationMs: 98_000, sessionId: 2 };
+  const old = { ...plain, pid: 11, elapsedSeconds: 20, creationMs: 80_000 };
+  const cd = { ...plain, pid: 12, hasCdp: true, cdpPort: '0' };
+  const state = (items, shellStartedAt) => ({ ...startupGuard(items, { now, shellStartedAt, loginSessionId: 2 }), handledPids: new Set(), lastRelaunchAt: 0 });
+  assert.deepEqual(decideDaemonAction([plain], state([plain], boot), { now }),
+    { action: 'relaunch', pid: 10, gracefulOnly: true });
+  for (const [items, start] of [[[plain], undefined], [[plain], 1], [[plain], now + 1], [[{...plain, sessionId: 3}], boot], [[{...plain, creationMs: NaN}], boot], [[old], boot], [[{...plain, creationMs: boot-1}], boot], [[plain, old], boot], [[plain, cd], boot]]) {
+    const first = items[0];
+    assert.equal(decideDaemonAction([first], state(items, start), { now }).action, 'wait_restart');
+  }
+  assert.equal(decideDaemonAction([cd], state([plain, cd], boot), { now }).action, 'attach');
+  assert.deepEqual(decideDaemonAction([plain], state([], undefined), { now }), { action: 'relaunch', pid: 10 });
+});
+
+test('sidebar waits for the renderer body instead of failing on early startup', () => {
+  const before = { window: globalThis.window, document: globalThis.document };
+  try {
+    globalThis.window = {};
+    globalThis.document = { head: {}, body: null };
+    assert.deepEqual(installSidebar({ instance: 'startup' }), { mounted: false, visible: false });
+  } finally {
+    for (const [key, value] of Object.entries(before)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+  }
 });
 
 test('buildLaunchAgentPlist emits valid escaped LaunchAgent XML', () => {

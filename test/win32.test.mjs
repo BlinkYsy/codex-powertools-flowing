@@ -163,13 +163,15 @@ test('buildWindowsStartScript and buildWindowsAutostartCommand safely escape Uni
   assert.match(script, /O''Brien/);
   assert.match(script, /--port 0 --home C:\\Users\\高阳\\\.codex/);
 
+  assert.match(script, /param\(\[switch\]\$LoginStartup\)/);
+  assert.match(script, /Where-Object \{ \$_\.SessionId -eq \$session \}/);
   const utf8Bom = encodeUtf8WithBom(script);
   assert.deepEqual([...utf8Bom.subarray(0, 3)], [0xEF, 0xBB, 0xBF]);
 
   const cmd = buildWindowsAutostartCommand('C:\\Users\\高阳\\AppData\\Local\\Codex Powertools Flowing\\start-agent.ps1');
   assert.equal(
     cmd,
-    'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "C:\\Users\\高阳\\AppData\\Local\\Codex Powertools Flowing\\start-agent.ps1"'
+    'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "C:\\Users\\高阳\\AppData\\Local\\Codex Powertools Flowing\\start-agent.ps1" -LoginStartup'
   );
 });
 
@@ -283,6 +285,18 @@ test('prepareInstall stages supervisor.mjs alongside launcher.mjs and runSupervi
   const logText = await readFile(path.join(root, 'logs', 'agent.log'), 'utf8');
   assert.match(logText, /boot #1/);
   assert.match(logText, /boot #2/);
+});
+
+test('login takeover refuses to force-close an existing Codex process', async () => {
+  const commands = [];
+  const ok = await relaunchWindowsCodexProcess(42, {kind:'exe'}, '0', {
+    force: false, isAliveImpl: () => true,
+    execFileImpl: async (_cmd, args) => { commands.push(args); throw Error('No window yet'); },
+    killImpl: () => assert.fail('must not kill'),
+    launchImpl: () => assert.fail('must not spawn a duplicate')
+  });
+  assert.equal(ok, false);
+  assert.deepEqual(commands, [['/PID','42']]);
 });
 
 test('relaunchWindowsCodexProcess stops gracefully or escalates to tree force-kill before relaunching', async () => {

@@ -6,6 +6,8 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     previous?.dispose();
     return { removed: Boolean(previous) };
   }
+  // Electron can expose the page before its document tree is ready.
+  if (!document.head || !document.body) return { mounted: false, visible: false };
   let report = payload.report;
   let currentReport = payload.currentReport ?? report;
   if (previous?.instance === payload.instance) {
