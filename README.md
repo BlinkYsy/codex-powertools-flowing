@@ -44,6 +44,49 @@ Flowing 是基于 [Codex Powertools v0.3.0](https://github.com/gaoyang/codex-pow
 
 边框随输入框高度和圆角变化。能匹配到当前模型独立额度时优先显示；没有匹配时显示 Codex 共享额度。没有可用数据或数据已过重置时间时，不显示真实光环，设置里的预览仍可用。
 
+### 动效实录
+
+下面的 GIF 由 Flowing 自带的设置预览录制，不含真实会话或账户数据。需要看清参数时，可以展开高清截图。
+
+#### 输入框：工作流光与空闲像素浪潮
+
+左边是 Codex 工作时沿输入框边缘移动的流光，可以调整配色和速度；右边是空闲时的像素浪潮，粒子会跟随鼠标，悬停发送按钮时会向按钮聚拢。**额度光环是另一项功能，只在空闲时显示，不与工作流光叠加。**
+
+![输入框预览动图：左侧为工作流光，右侧为像素浪潮。](docs/assets/composer-effects-preview.gif)
+
+<details>
+<summary>查看输入框动效设置截图</summary>
+
+![输入框动效设置：工作与空闲开关、配色、速度及预览。](docs/assets/composer-effects-settings.png)
+
+</details>
+
+#### 侧栏：正在工作的会话
+
+给正在工作的会话加上底部扫光、内发光脉冲或外光晕脉冲。可跟随输入框配色，也可以单独设颜色和速度。下图演示的是**内发光脉冲**。
+
+![侧栏会话的内发光脉冲动图。](docs/assets/sidebar-thread-effects-preview.gif)
+
+<details>
+<summary>查看侧栏会话动效设置截图</summary>
+
+![侧栏会话动效设置：流光样式、配色和速度。](docs/assets/sidebar-thread-effects-settings.png)
+
+</details>
+
+#### 模型选择器：滑动块粒子
+
+拖动推理档位滑块，观察渐变光晕和粒子随档位变化；预览里的**极速模式**按钮也可以试效果，不会切换实际模型设置。
+
+![模型选择器滑块动图：切换推理档位并预览极速模式。](docs/assets/power-slider-effects-preview.gif)
+
+<details>
+<summary>查看滑动块粒子动效设置截图</summary>
+
+![滑动块粒子动效设置：四个推理档位和极速模式预览。](docs/assets/power-slider-effects-settings.png)
+
+</details>
+
 ## Windows 快速开始
 
 **需要：** Codex 桌面端、Node.js 22+ 和 PowerShell。无需运行 `npm install`。

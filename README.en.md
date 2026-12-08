@@ -33,6 +33,49 @@ Open **Settings → Composer quota halo** and use the top-right switch to enable
 | Color | Teal at 50% or above, amber from 20% to under 50%, red below 20% |
 | Source | Uses a matching model limit when available, otherwise the shared Codex allowance; missing or expired data is not shown |
 
+### Motion demos
+
+These GIFs were recorded in Flowing’s built-in settings previews. They show sample controls, not real chats or account data. Expand each section to see the full-resolution settings screenshot.
+
+#### Composer: working beam and idle Pixel Tide
+
+On the left, the working beam travels around the composer with an adjustable palette and speed. On the right, Pixel Tide follows the pointer and gathers around the send button on hover. The separate **quota halo is idle-only** and never overlaps the working beam.
+
+![Animated composer preview: the working beam on the left and Pixel Tide on the right.](docs/assets/composer-effects-preview.gif)
+
+<details>
+<summary>View composer effect settings</summary>
+
+![Composer settings for working and idle effects, palette, speed, and previews.](docs/assets/composer-effects-settings.png)
+
+</details>
+
+#### Sidebar: active threads
+
+Choose a bottom sweep, inner pulse, or outer halo pulse for active threads. Match the composer palette or set the sidebar’s color and speed separately. The GIF shows **Inner pulse**.
+
+![Animated preview of the inner pulse on an active sidebar thread.](docs/assets/sidebar-thread-effects-preview.gif)
+
+<details>
+<summary>View sidebar thread effect settings</summary>
+
+![Sidebar thread settings for glow style, palette, and speed.](docs/assets/sidebar-thread-effects-settings.png)
+
+</details>
+
+#### Model picker: slider particles
+
+Change the reasoning effort tier to see the gradient and particles respond. Try **Fast mode** in the sample without changing your live model settings.
+
+![Animated model picker slider switching reasoning tiers and previewing Fast mode.](docs/assets/power-slider-effects-preview.gif)
+
+<details>
+<summary>View slider particle effect settings</summary>
+
+![Slider effect settings with four reasoning tiers and a Fast mode preview.](docs/assets/power-slider-effects-settings.png)
+
+</details>
+
 ## Windows quick start
 
 You need Codex Desktop, PowerShell, and Node.js 22+. No `npm install` is needed. Disable other composer overlays or the upstream Powertools agent first to avoid drawing two effects.
