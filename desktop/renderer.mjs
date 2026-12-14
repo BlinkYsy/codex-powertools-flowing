@@ -1,5 +1,26 @@
+export function findSidebarAnchor(doc) {
+  const shell = doc.querySelector('#app-shell-sidebar')
+    ?? doc.querySelector('[data-app-shell-left-panel-appearance]');
+  if (shell?.getClientRects().length) return { rail: shell, anchor: null, labelled: true };
+  const rail = doc.querySelector('[data-app-navigation-rail]');
+  for (const destination of ['builtin:sites', 'builtin:pull-requests', 'builtin:customize']) {
+    const anchor = rail?.querySelector('[data-sidebar-destination="' + destination + '"]');
+    if (anchor?.getClientRects().length) return { rail, anchor, labelled: false };
+  }
+  return { rail: null, anchor: null, labelled: false };
+}
+
+export function sidebarEntryIsVisible(doc, entry) {
+  if (!entry.isConnected || doc.visibilityState === 'hidden') return false;
+  const box = entry.getBoundingClientRect();
+  const left = Math.max(0, box.left), right = Math.min(doc.documentElement.clientWidth, box.right);
+  const top = Math.max(0, box.top), bottom = Math.min(doc.documentElement.clientHeight, box.bottom);
+  if (left >= right || top >= bottom) return false;
+  const hit = doc.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+  return hit === entry || entry.contains(hit);
+}
 // All injected functions are bundled from this repository by the local launcher.
-export function installSidebar(payload, installRecords, installAppearance, mountComposer, createProgram, customPeriod, installI18n, installLiveQuota, mountParticles, createQuotaHalo) {
+export function installSidebar(payload, installRecords, installAppearance, mountComposer, createProgram, customPeriod, installI18n, installLiveQuota, mountParticles, createQuotaHalo, findAnchor, entryIsVisible) {
   const key = Symbol.for('codex-powertools-flowing.sidebar');
   const previous = window[key];
   if (!payload) {
@@ -50,6 +71,11 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     #codex-powertools-flowing-entry:not([data-variant]):focus-visible{
       outline:2px solid var(--color-token-focus-border,#367ff5);outline-offset:2px
     }
+    #codex-powertools-flowing-entry[data-flowing-labelled]{
+      flex:none;align-self:stretch;width:calc(100% - 16px);height:36px;margin:4px 8px;
+      padding:0 10px;justify-content:flex-start;gap:8px;text-align:left;font-size:14px;
+    }
+    #codex-powertools-flowing-entry:not([data-flowing-labelled]) .entry-label{display:none}
     #codex-powertools-flowing-entry[aria-current="page"]{background:rgba(92,149,255,.16);color:#79aaff!important}
     #codex-powertools-flowing-entry .entry-icon{position:relative;display:inline-flex}
     #codex-powertools-flowing-entry[data-update-ready] .entry-icon::after{content:"";position:absolute;right:-3px;top:-3px;width:6px;height:6px;border-radius:50%;background:var(--color-text-accent,#589afa);pointer-events:none}
@@ -116,7 +142,10 @@ export function installSidebar(payload, installRecords, installAppearance, mount
   const entryIcon = document.createElement('span');
   entryIcon.className = 'entry-icon';
   entryIcon.append(glyph(gauge));
-  entry.append(entryIcon);
+  const entryLabel = document.createElement('span');
+  entryLabel.className = 'entry-label';
+  entryLabel.textContent = 'Powertools Flowing';
+  entry.append(entryIcon, entryLabel);
   view.querySelector('.brand-icon').append(glyph(gauge));
   const $ = selector => view.querySelector(selector);
   let pendingUpdate, lastUpdate, currentUpdate;
@@ -879,7 +908,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
   const railObserver = new MutationObserver(schedule);
   function mount() {
     frame = 0;
-    const rail = document.querySelector('[data-app-navigation-rail]');
+    const { rail, anchor, labelled } = findAnchor(document);
     if (rail !== observedRail) {
       railObserver.disconnect();
       observedRail = rail;
@@ -896,9 +925,13 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     i18n.sync();
     liveQuota.sync();
     appearance.sync();
-    const anchor = rail?.querySelector('[data-sidebar-destination="builtin:sites"]')
-      ?? rail?.querySelector('[data-sidebar-destination="builtin:pull-requests"]')
-      ?? rail?.querySelector('[data-sidebar-destination="builtin:customize"]');
+    entry.toggleAttribute('data-flowing-labelled', labelled);
+    if (labelled) {
+      if (entry.className) entry.className = '';
+      for (const attr of ['data-color', 'data-variant', 'data-uniform', 'data-size', 'data-icon-size', 'data-suppress-active-style']) entry.removeAttribute(attr);
+      if (rail.firstElementChild !== entry) { hideTip(); rail.prepend(entry); }
+      return;
+    }
     if (!anchor) { hideTip(); entry.remove(); return; }
     const nativeButton = 'button[data-sidebar-destination][data-variant="ghost"][data-uniform]';
     const native = anchor.matches(nativeButton) ? anchor : rail.querySelector(nativeButton);
@@ -931,7 +964,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     instance: payload.instance,
     generatedAt: report.generatedAt,
     currentGeneratedAt: currentReport.generatedAt,
-    visible: () => entry.getBoundingClientRect().width > 0,
+    visible: () => entryIsVisible(document, entry),
     update(next, nextCurrent) {
       if (report.generatedAt === next.generatedAt && currentReport.generatedAt === nextCurrent.generatedAt) return;
       const previousLimit = latestDate();
@@ -976,6 +1009,6 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     open();
     host.scrollTop = state?.scrollTop ?? 0;
   }
-  return { mounted: entry.isConnected, cycle: syncCycle(payload.cycleResult), visible: entry.getBoundingClientRect().width > 0 };
+  return { mounted: entry.isConnected, cycle: syncCycle(payload.cycleResult), visible: entryIsVisible(document, entry) };
 }
 
